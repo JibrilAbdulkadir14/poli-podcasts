@@ -48,7 +48,7 @@ The following are the **7** currently configured shows. To change the list, edit
 
 ## Running a safe test
 
-1. Open [Politics podcast sync in GitHub Actions](https://github.com/jibrilliban73/political-podcats/actions/workflows/politics-sync.yml).
+1. Open [Politics podcast sync in GitHub Actions](https://github.com/JibrilAbdulkadir14/political-podcats/actions/workflows/politics-sync.yml).
 2. Choose **Run workflow** on `main`.
 3. Keep **`dry_run = true`**, **`verify_only = false`**, and **`check_only = false`** to preview counts, additions/removals, and sorting **without making playlist changes**. Select **`full_history = true`** to include all older IHIP episodes.
 4. Review the job summary/logs to verify that all 7 shows were scanned, including The Tara Palmeri Show. A green run alone does not confirm a Spotify scan if access was deferred due to cooldown.
