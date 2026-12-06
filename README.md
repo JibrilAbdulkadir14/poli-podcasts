@@ -29,7 +29,7 @@ Unknown playback state, incomplete catalog scans, invalid credentials, and faile
 
 ## Configured playlist and shows
 
-The following are the **7** currently configured shows. To change the list, edit `podcast_config.json` (not the README). 
+The following are the **9** currently configured shows. To change the list, edit `podcast_config.json` (not the README). 
 ```json
 {
   "name": "Politics podcast",
@@ -41,7 +41,9 @@ The following are the **7** currently configured shows. To change the list, edit
     "2po3b2uU76tfZ59K0Tqm3V": "Seamossgirlies",
     "3aM90v8H0DOqkAQaHsSAY2": "Critical Babe Theory",
     "3tmYU34mCKNjJrpsE2uDcB": "Hasan Minhaj Doesn't Know",
-    "3kgamV3lbZIGIHW2H0XUTR": "The Tara Palmeri Show"
+    "3kgamV3lbZIGIHW2H0XUTR": "The Tara Palmeri Show",
+    "54XamSLDhv579AvZJzK6Bd": "The Majority Report with Sam Seder",
+    "5OGGuJD0txpWV0QOETTcjU": "The Kyle Kulinski Show"
   }
 }
 ```
@@ -51,7 +53,7 @@ The following are the **7** currently configured shows. To change the list, edit
 1. Open [Politics podcast sync in GitHub Actions](https://github.com/JibrilAbdulkadir14/political-podcats/actions/workflows/politics-sync.yml).
 2. Choose **Run workflow** on `main`.
 3. Keep **`dry_run = true`**, **`verify_only = false`**, and **`check_only = false`** to preview counts, additions/removals, and sorting **without making playlist changes**. Select **`full_history = true`** to include all older IHIP episodes.
-4. Review the job summary/logs to verify that all 7 shows were scanned, including The Tara Palmeri Show. A green run alone does not confirm a Spotify scan if access was deferred due to cooldown.
+4. Review the job summary/logs to verify that all 9 shows were scanned, including The Majority Report with Sam Seder and The Kyle Kulinski Show. A green run alone does not confirm a Spotify scan if access was deferred due to cooldown.
 
 For a read-only full membership-and-ordering audit, select `verify_only = true`; it always scans the full history and may fail if sorting is still in progress. Select `check_only = true` for the lightweight read-only check. Uncheck `dry_run` only when intentionally requesting a manual live sync.
 
