@@ -1,4 +1,4 @@
-# Politics podcast sync
+# poli sci podcast sync
 
 This repository independently synchronizes the [Politics Spotify playlist](https://open.spotify.com/playlist/47qxeTou9y8CP9mlQOttIZ) using the GitHub Actions workflow at [`.github/workflows/politics-sync.yml`](.github/workflows/politics-sync.yml). The active show list is stored in [`podcast_config.json`](podcast_config.json).
 
