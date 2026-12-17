@@ -20,11 +20,17 @@ on:
         type: boolean
         default: false
   schedule:
-    # Read-only check of latest episodes; followed by a sync one hour later.
-    # Staggered off :00 and away from movingMediaRouter (6:17) and wtj-collections (8:47).
-    - cron: '43 6,18 * * *'
+    # Sunday morning keeps its original 6:00 AM check and 7:00 AM full-history sync.
+    - cron: '0 6 * * 0'
       timezone: "America/Edmonton"
-    - cron: '43 7 * * *'
+    - cron: '0 7 * * 0'
+      timezone: "America/Edmonton"
+    # Routine checks and syncs (Mon-Sat morning + daily evening) staggered at :43.
+    - cron: '43 6 * * 1-6'
+      timezone: "America/Edmonton"
+    - cron: '43 18 * * *'
+      timezone: "America/Edmonton"
+    - cron: '43 7 * * 1-6'
       timezone: "America/Edmonton"
     - cron: '43 19 * * *'
       timezone: "America/Edmonton"
@@ -67,8 +73,8 @@ jobs:
           CHECK_ONLY: ${{ inputs.check_only }}
         run: |
           case "$EVENT_NAME|$SCHEDULE_CRON" in
-            'schedule|43 6,18 * * *') phase=check ;;
-            'schedule|43 7 * * *'|'schedule|43 19 * * *') phase=sync ;;
+            'schedule|0 6 * * 0'|'schedule|43 6 * * 1-6'|'schedule|43 18 * * *') phase=check ;;
+            'schedule|0 7 * * 0'|'schedule|43 7 * * 1-6'|'schedule|43 19 * * *') phase=sync ;;
             'workflow_dispatch|')
               if [[ "$CHECK_ONLY" == 'true' ]]; then phase=check; else phase=sync; fi ;;
             'push|') phase=preflight ;;
@@ -148,7 +154,7 @@ jobs:
           if [[ "$FULL_HISTORY" == 'true' ]]; then
             args+=(--full-history)
           fi
-          if [[ "$EVENT_NAME" == 'schedule' && "$SCHEDULE_CRON" == '43 7 * * *' ]]; then
+          if [[ "$EVENT_NAME" == 'schedule' && ( "$SCHEDULE_CRON" == '0 7 * * 0' || "$SCHEDULE_CRON" == '43 7 * * 1-6' ) ]]; then
             args+=(--scheduled-morning)
           fi
           python verified_sync.py "${args[@]}"
