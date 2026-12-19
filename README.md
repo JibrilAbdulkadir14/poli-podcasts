@@ -69,3 +69,26 @@ In GitHub notification settings, enable **Actions → Email** and leave **Only n
 ## Local tests
 
 Run `python -m unittest -v` to test the code offline. These tests do not establish that the live Spotify connection works.
+
+## Shared Spotify API cooldown
+
+WTJ, Tech & Life Pods and Politics now check one shared cooldown before
+any scheduled or GitHub Actions manual Spotify check/sync. A long HTTP 429
+(or exhausted short retry) immediately stops the affected run and records
+Spotify's Retry-After deadline in the local cache. A post-run step publishes
+only that Unix timestamp as a named GitHub Actions artifact, even when the
+Spotify step failed. The next workflow reads the public artifact metadata
+from all three repositories and honors the latest active deadline. No extra
+Spotify requests, new GitHub secret, credential, or listening data is shared.
+
+During a cooldown, scheduled workflows may still appear in Actions, but their
+Spotify steps are skipped with a clear deferred summary. If GitHub cooldown
+metadata cannot be checked, the workflow defers rather than risk Spotify
+requests. When the deadline has passed, the next normal scheduled read-only
+check can run; scheduled writes still require a successful recent check.
+The original schedules, short Retry-After handling, playlist audit and sorting
+rules remain unchanged. An already-running job cannot be remotely cancelled
+by this mechanism; any later invocation checks before starting Spotify access.
+Keep the three repositories public for these unauthenticated metadata reads;
+if their visibility changes, the guard will safely defer until access is restored.
+Push-triggered preflight runs remain offline and do not publish cooldown markers.

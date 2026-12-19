@@ -43,6 +43,7 @@ on:
       - 'verified_sync.py'
       - 'playlist_sort.py'
       - 'spotify_http.py'
+      - 'shared_cooldown.py'
       - 'podcast_config.json'
       - 'test_*.py'
 
@@ -86,54 +87,25 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .spotify-run-state.json
-          key: spotify-cooldown-${{ github.run_id }}
+          key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: spotify-cooldown-
-      - name: Respect Spotify cooldown and require completed check before sync
+      - name: Verify tests and playlist safety rules (offline)
+        run: python -m unittest -v
+      - name: Respect shared Spotify cooldown and require completed check before sync
         id: gate
-        shell: bash
         env:
           PHASE: ${{ steps.phase.outputs.phase }}
           EVENT_NAME: ${{ github.event_name }}
-        run: |
-          python - <<'PYCODE'
-          import json, os, time
-          from pathlib import Path
-          path = Path('.spotify-run-state.json')
-          try:
-              state = json.loads(path.read_text()) if path.exists() else {}
-              if not isinstance(state, dict):
-                  state = {}
-          except (OSError, ValueError):
-              state = {}
-          now = int(time.time())
-          remaining = int(state.get('cooldown_until', 0)) - now
-          last_check = int(state.get('last_check_success', 0))
-          reason = ''
-          if os.environ['PHASE'] == 'preflight':
-              reason = 'Code validation only: a push never automatically makes Spotify requests.'
-          elif remaining > 0:
-              reason = f'Spotify requested a cooldown for approximately {remaining} more seconds.'
-          elif (os.environ['PHASE'] == 'sync' and os.environ['EVENT_NAME'] == 'schedule'
-                and not (0 <= now - last_check <= 7200)):
-              reason = 'No successful Spotify check in the preceding two hours; skipping this sync safely.'
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write(f"skip={'true' if reason else 'false'}\n")
-          if reason:
-              print('SYNC DEFERRED:', reason)
-              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
-                  out.write('## Spotify access deferred\n\n' + reason + '\nNo Spotify requests or playlist writes were made during this phase.\n')
-          PYCODE
-      - name: Verify tests and playlist safety rules (offline)
-        run: python -m unittest -v
+        run: python shared_cooldown.py gate
       - name: Lightweight read-only podcast check
-        if: steps.phase.outputs.phase == 'check' && steps.gate.outputs.skip != 'true'
+        if: steps.phase.outputs.phase == 'check' && steps.gate.outputs.skip == 'false'
         env:
           SPOTIFY_STATE_FILE: .spotify-run-state.json
           SPOTIFY_CLIENT_ID: '08d9092293aa43f398d569b4aec930eb'
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
         run: python check_podcasts.py
       - name: Sync unfinished episodes and verify newest-first ordering
-        if: steps.phase.outputs.phase == 'sync' && steps.gate.outputs.skip != 'true'
+        if: steps.phase.outputs.phase == 'sync' && steps.gate.outputs.skip == 'false'
         env:
           SPOTIFY_STATE_FILE: .spotify-run-state.json
           SPOTIFY_CLIENT_ID: '08d9092293aa43f398d569b4aec930eb'
@@ -158,9 +130,20 @@ jobs:
             args+=(--scheduled-morning)
           fi
           python verified_sync.py "${args[@]}"
+      - name: Prepare shared cooldown deadline (including failed or deferred runs)
+        id: publish_cooldown
+        if: ${{ always() && (steps.phase.outputs.phase == 'check' || steps.phase.outputs.phase == 'sync') }}
+        run: python shared_cooldown.py publish
+      - name: Publish timestamp-only shared cooldown artifact
+        if: ${{ always() && steps.publish_cooldown.outputs.publish == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: spotify-cooldown-v1-until-${{ steps.publish_cooldown.outputs.until }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: spotify-cooldown-marker.json
+          if-no-files-found: error
       - name: Preserve latest cooldown and check status
         if: ${{ always() && steps.phase.outputs.phase != 'preflight' && hashFiles('.spotify-run-state.json') != '' }}
         uses: actions/cache/save@v4
         with:
           path: .spotify-run-state.json
-          key: spotify-cooldown-${{ github.run_id }}
+          key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
