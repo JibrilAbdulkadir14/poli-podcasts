@@ -288,8 +288,11 @@ def reconcile(client, config, *, dry_run=False, verify_only=False, sort_playlist
               "dry_run": dry_run, "verify_only": verify_only}
     audit_read_attempts = 0
     if not dry_run and not verify_only:
+        last_write_snapshot = None
         for start in range(0, len(plan["remove"]), 100):
-            client.request("DELETE", path, body={"items": [{"uri": uri} for uri in plan["remove"][start:start + 100]]})
+            resp = client.request("DELETE", path, body={"items": [{"uri": uri} for uri in plan["remove"][start:start + 100]]})
+            if isinstance(resp, dict) and isinstance(resp.get("snapshot_id"), str) and resp["snapshot_id"]:
+                last_write_snapshot = resp["snapshot_id"]
         # Spotify normally appends new episodes at the very bottom of the
         # playlist, where they can remain invisible while sorting a backlog.
         # Prepending uses the same number of POST requests, without extra
@@ -302,21 +305,28 @@ def reconcile(client, config, *, dry_run=False, verify_only=False, sort_playlist
                                   key=lambda uri: (date_rank(by_uri[uri]), uri))
             for start in range(0, len(oldest_first), 100):
                 batch = list(reversed(oldest_first[start:start + 100]))
-                client.request("POST", path, body={"uris": batch, "position": 0})
+                resp = client.request("POST", path, body={"uris": batch, "position": 0})
+                if isinstance(resp, dict) and isinstance(resp.get("snapshot_id"), str) and resp["snapshot_id"]:
+                    last_write_snapshot = resp["snapshot_id"]
             print(f"Added {len(plan['add'])} unfinished episodes at the top of the playlist.")
         # Independently reread every saved playlist page, even on a no-op run.
         # Snapshot-check the read so later sorting never operates on stale
-        # playlist positions. If another editor changes the playlist mid-read,
-        # retry this *read-only* audit once; do not repeat any DELETE or POST.
-        # Spotify's normal request pacing and Retry-After handling still apply.
+        # playlist positions. Use the snapshot_id returned by our final write on
+        # the first check so a briefly cached pre-write GET /playlists/{id}
+        # response does not trigger a wasted second full-playlist read. If
+        # another editor changes the playlist mid-read, retry this *read-only*
+        # audit once; do not repeat any DELETE or POST.
         audit_snapshot = None
         audit_read_attempts = 1
         if sort_playlist:
             for attempt in range(2):
                 audit_read_attempts = attempt + 1
-                audit_snapshot = client.request(
-                    "GET", f'/playlists/{config["playlist_id"]}'
-                ).get("snapshot_id")
+                if attempt == 0 and last_write_snapshot:
+                    audit_snapshot = last_write_snapshot
+                else:
+                    audit_snapshot = client.request(
+                        "GET", f'/playlists/{config["playlist_id"]}'
+                    ).get("snapshot_id")
                 if not isinstance(audit_snapshot, str) or not audit_snapshot:
                     raise SyncError("No playlist snapshot for membership audit; refusing to sort.")
                 after = list(client.pages(path, additional_types="track,episode"))

@@ -153,6 +153,39 @@ class IntegratedTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in fake.writes], ["POST"])
         self.assertEqual(fake.writes[0][1]["position"], 0)
 
+    def test_stale_metadata_snapshot_immediately_after_write_does_not_double_read_playlist(self):
+        config = {"name": "Test", "playlist_id": "test", "shows": {"a": "Alpha"}}
+        catalogs = {"a": [episode("old", "2020-01-01"), episode("new", "2026-02-01")]}
+        class StaleImmediateMetadataClient(FakeSpotify):
+            def __init__(self):
+                super().__init__([entry("old")], catalogs)
+                self.playlist_reads = 0
+                self.post_done = False
+                self.audit_finished = False
+            def pages(self, path, **kwargs):
+                if path == "/playlists/test/items":
+                    self.playlist_reads += 1
+                    if self.post_done:
+                        self.audit_finished = True
+                return super().pages(path, **kwargs)
+            def request(self, method, path, *, body=None, params=None):
+                if method == "POST":
+                    self.entries[:0] = [{"item": {"uri": u}} for u in body["uris"]]
+                    self.snapshot += 1
+                    self.post_done = True
+                    return {"snapshot_id": str(self.snapshot)}
+                if method == "GET" and path == "/playlists/test" and self.post_done and not self.audit_finished:
+                    # Simulate Spotify returning pre-POST cached snapshot_id right after POST.
+                    return {"snapshot_id": str(self.snapshot - 1)}
+                return super().request(method, path, body=body, params=params)
+        fake = StaleImmediateMetadataClient()
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = sync.reconcile(fake, config, sort_playlist=True)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["ordered"])
+        self.assertEqual(result["audit_read_attempts"], 1)
+        self.assertEqual(fake.playlist_reads, 2)  # Baseline read + single audit read (0 moves needed).
+
     def test_change_after_membership_audit_stops_before_sorting(self):
         class ChangedAfterAudit(FakeSpotify):
             snapshot_reads = 0
