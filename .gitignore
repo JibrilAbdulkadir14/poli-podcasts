@@ -1,0 +1,17 @@
+# Local credentials and runtime files (never commit)
+.env
+.env.*
+!.env.example
+*.log
+session.json
+session*.json
+auth.json
+credentials.json
+token.json
+tokens.json
+.spotify-run-state.json
+spotify-cooldown-marker.json
+.cache/
+__pycache__/
+*.py[cod]
+.venv/

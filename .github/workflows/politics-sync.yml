@@ -59,10 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Choose lightweight check or full sync
@@ -84,7 +84,7 @@ jobs:
           echo "phase=$phase" >> "$GITHUB_OUTPUT"
           echo "Phase: $phase (Calgary local timezone: America/Edmonton)"
       - name: Restore Spotify cooldown and previous successful check
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .spotify-run-state.json
           key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
@@ -136,14 +136,14 @@ jobs:
         run: python shared_cooldown.py publish
       - name: Publish timestamp-only shared cooldown artifact
         if: ${{ always() && steps.publish_cooldown.outputs.publish == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: spotify-cooldown-v1-until-${{ steps.publish_cooldown.outputs.until }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: spotify-cooldown-marker.json
           if-no-files-found: error
       - name: Preserve latest cooldown and check status
         if: ${{ always() && steps.phase.outputs.phase != 'preflight' && hashFiles('.spotify-run-state.json') != '' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .spotify-run-state.json
           key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
