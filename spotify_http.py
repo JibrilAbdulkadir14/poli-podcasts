@@ -9,7 +9,7 @@ from urllib.request import urlopen
 from shared_cooldown import record_rate_limit
 
 _last_request = 0.0
-MIN_INTERVAL = 1.0
+MIN_INTERVAL = 1.25
 MAX_RETRY_WAIT = 180
 
 
@@ -41,7 +41,7 @@ def send_json(request, label, error_type):
                     record_rate_limit(wait, os.environ.get("SPOTIFY_STATE_FILE"))
                     raise error_type(
                         f"Spotify rate/quota limit during {label}; Retry-After={wait}s. "
-                        "Stopped safely; the next scheduled run will retry."
+                        "Stopped safely and activated 12h shared cooldown; the next scheduled run after cooldown will retry."
                     ) from None
                 print(f"Spotify rate limit during {label}; waiting {wait}s before retry.", flush=True)
                 time.sleep(wait)

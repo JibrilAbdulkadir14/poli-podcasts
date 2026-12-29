@@ -50,7 +50,7 @@ The following are the **10** currently configured shows. To change the list, edi
 
 ## Running a safe test
 
-1. Open [Politics podcast sync in GitHub Actions](https://github.com/JibrilAbdulkadir14/political-podcats/actions/workflows/politics-sync.yml).
+1. Open [Politics podcast sync in GitHub Actions](https://github.com/JibrilAbdulkadir14/poli-podcasts/actions/workflows/politics-sync.yml).
 2. Choose **Run workflow** on `main`.
 3. Keep **`dry_run = true`**, **`verify_only = false`**, and **`check_only = false`** to preview counts, additions/removals, and sorting **without making playlist changes**. Select **`full_history = true`** to include all older IHIP episodes.
 4. Review the job summary/logs to verify that all 10 shows were scanned, including The Majority Report with Sam Seder, The Kyle Kulinski Show, and Citations Needed. A green run alone does not confirm a Spotify scan if access was deferred due to cooldown.
@@ -71,28 +71,28 @@ In GitHub notification settings, enable **Actions → Email** and leave **Only n
 
 Run `python -m unittest -v` to test the code offline. These tests do not establish that the live Spotify connection works.
 
-## Shared Spotify API cooldown
+## Shared Spotify API cooldown (12 hours)
 
-WTJ, Tech & Life Pods and Politics now check one shared cooldown before
-any scheduled or GitHub Actions manual Spotify check/sync. A long HTTP 429
-(or exhausted short retry) immediately stops the affected run and records
-Spotify's Retry-After deadline in the local cache. A post-run step publishes
-only that Unix timestamp as a named GitHub Actions artifact, even when the
-Spotify step failed. The next workflow reads the public artifact metadata
-from all three repositories and honors the latest active deadline. No extra
-Spotify requests, new GitHub secret, credential, or listening data is shared.
+WTJ, Tech & Life Pods, and Politics share one unified **12-hour** cooldown
+before any scheduled or manual Spotify check/sync (matching the 12-hour
+cooldown used by `youtubers-auto-saver`, `wtj-collections`, and
+`british-and-running-collection`):
 
-During a cooldown, scheduled workflows may still appear in Actions, but their
-Spotify steps are skipped with a clear deferred summary. If GitHub cooldown
-metadata cannot be checked, the workflow defers rather than risk Spotify
-requests. When the deadline has passed, the next normal scheduled read-only
-check can run; scheduled writes still require a successful recent check.
-The original schedules, short Retry-After handling, playlist audit and sorting
-rules remain unchanged. An already-running job cannot be remotely cancelled
-by this mechanism; any later invocation checks before starting Spotify access.
-Keep the three repositories public for these unauthenticated metadata reads;
-if their visibility changes, the guard will safely defer until access is restored.
-Push-triggered preflight runs remain offline and do not publish cooldown markers.
+- **12-hour cap (`43,200` seconds):** A long HTTP 429 (or exhausted short retry)
+  immediately pauses the run cleanly (warning annotation, exit `0`) and records
+  a 12-hour recovery deadline (capping multi-day `Retry-After` headers to 12 hours).
+  A post-run step publishes that Unix timestamp as a named GitHub Actions artifact.
+- **Authenticated cross-repo check:** Before touching Spotify, `shared_cooldown.py`
+  queries artifact metadata across all three podcast repositories using
+  `GITHUB_TOKEN` (with unauthenticated fallback and 5xx retries so shared
+  runner IPs do not falsely defer) and honors any active 12-hour deadline or
+  optional `SPOTIFY_COOLDOWN_UNTIL` repository variable.
+- **No overlapping scheduled runs:** Scheduled runs check whether a sibling
+  podcast repository currently has a scheduled/manual run in progress and defer
+  safely if so. Manual runs include an `ignore_cooldown` override input when
+  explicitly needed.
+- **Offline push preflight:** Push-triggered preflight runs execute unit tests
+  only and never contact Spotify or publish cooldown markers.
 
 
 ## Automatic playlist capacity cleanup

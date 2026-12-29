@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -148,10 +148,18 @@ class RecentPageBoundary:
         return self.stopped
 
 
+def _edmonton_now():
+    try:
+        tz = ZoneInfo("America/Edmonton")
+    except Exception:
+        tz = timezone(timedelta(hours=-7))
+    return datetime.now(tz)
+
+
 def scan_catalogs(client, config, *, full_history=False, scheduled_morning=False, as_of=None):
     catalogs = {}
     summaries = []
-    as_of = as_of or datetime.now(ZoneInfo("America/Edmonton"))
+    as_of = as_of or _edmonton_now()
     policies = config.get("recent_show_policy", {})
     if not isinstance(policies, dict) or set(policies) - set(config["shows"]):
         raise SyncError("Invalid recent scan configuration; playlist unchanged.")

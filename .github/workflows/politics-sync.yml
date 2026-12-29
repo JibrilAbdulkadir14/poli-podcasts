@@ -19,6 +19,10 @@ on:
         description: Scan the full history of every show
         type: boolean
         default: false
+      ignore_cooldown:
+        description: Ignore active shared 12h cooldown or SPOTIFY_COOLDOWN_UNTIL
+        type: boolean
+        default: false
   schedule:
     # Sunday morning keeps its original 6:00 AM check and 7:00 AM full-history sync.
     - cron: '0 6 * * 0'
@@ -44,6 +48,7 @@ on:
       - 'playlist_sort.py'
       - 'spotify_http.py'
       - 'shared_cooldown.py'
+      - 'spotify_capacity.py'
       - 'podcast_config.json'
       - 'test_*.py'
 
@@ -59,10 +64,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
       - name: Choose lightweight check or full sync
@@ -84,18 +89,22 @@ jobs:
           echo "phase=$phase" >> "$GITHUB_OUTPUT"
           echo "Phase: $phase (Calgary local timezone: America/Edmonton)"
       - name: Restore Spotify cooldown and previous successful check
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .spotify-run-state.json
           key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: spotify-cooldown-
       - name: Verify tests and playlist safety rules (offline)
         run: python -m unittest -v
-      - name: Respect shared Spotify cooldown and require completed check before sync
+      - name: Respect shared 12h Spotify cooldown and require completed check before sync
         id: gate
         env:
           PHASE: ${{ steps.phase.outputs.phase }}
           EVENT_NAME: ${{ github.event_name }}
+          IGNORE_COOLDOWN: ${{ inputs.ignore_cooldown }}
+          SPOTIFY_COOLDOWN_UNTIL: ${{ vars.SPOTIFY_COOLDOWN_UNTIL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_COOLDOWN_TOKEN: ${{ secrets.GH_COOLDOWN_TOKEN }}
         run: python shared_cooldown.py gate
       - name: Lightweight read-only podcast check
         if: steps.phase.outputs.phase == 'check' && steps.gate.outputs.skip == 'false'
@@ -103,7 +112,18 @@ jobs:
           SPOTIFY_STATE_FILE: .spotify-run-state.json
           SPOTIFY_CLIENT_ID: '08d9092293aa43f398d569b4aec930eb'
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
-        run: python check_podcasts.py
+        shell: bash
+        run: |
+          rm -f spotify-cooldown-marker.json
+          set +e
+          python check_podcasts.py
+          RC=$?
+          set -e
+          if [[ -f spotify-cooldown-marker.json ]]; then
+            echo "::warning::Spotify HTTP 429 detected — paused immediately and activated shared 12h cooldown across all 3 podcast repositories."
+            exit 0
+          fi
+          exit "$RC"
       - name: Sync unfinished episodes and verify newest-first ordering
         if: steps.phase.outputs.phase == 'sync' && steps.gate.outputs.skip == 'false'
         env:
@@ -117,6 +137,7 @@ jobs:
           SCHEDULE_CRON: ${{ github.event.schedule }}
         shell: bash
         run: |
+          rm -f spotify-cooldown-marker.json
           args=(--sort)
           if [[ "$VERIFY_ONLY" == 'true' ]]; then
             args+=(--verify-only)
@@ -129,21 +150,29 @@ jobs:
           if [[ "$EVENT_NAME" == 'schedule' && ( "$SCHEDULE_CRON" == '0 7 * * 0' || "$SCHEDULE_CRON" == '43 7 * * 1-6' ) ]]; then
             args+=(--scheduled-morning)
           fi
+          set +e
           python verified_sync.py "${args[@]}"
+          RC=$?
+          set -e
+          if [[ -f spotify-cooldown-marker.json ]]; then
+            echo "::warning::Spotify HTTP 429 detected — paused immediately and activated shared 12h cooldown across all 3 podcast repositories."
+            exit 0
+          fi
+          exit "$RC"
       - name: Prepare shared cooldown deadline (including failed or deferred runs)
         id: publish_cooldown
         if: ${{ always() && (steps.phase.outputs.phase == 'check' || steps.phase.outputs.phase == 'sync') }}
         run: python shared_cooldown.py publish
       - name: Publish timestamp-only shared cooldown artifact
         if: ${{ always() && steps.publish_cooldown.outputs.publish == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: spotify-cooldown-v1-until-${{ steps.publish_cooldown.outputs.until }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: spotify-cooldown-marker.json
           if-no-files-found: error
       - name: Preserve latest cooldown and check status
         if: ${{ always() && steps.phase.outputs.phase != 'preflight' && hashFiles('.spotify-run-state.json') != '' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .spotify-run-state.json
           key: spotify-cooldown-${{ github.run_id }}-${{ github.run_attempt }}
