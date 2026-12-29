@@ -20,6 +20,7 @@ from urllib.request import Request
 from zoneinfo import ZoneInfo
 
 from spotify_http import send_json
+from spotify_capacity import Retention, capacity_info, capacity_line, episode_count, limit_additions
 from playlist_sort import SortError, date_rank, desired_indices, make_metadata, order_playlist
 
 API_ROOT = "https://api.spotify.com/v1"
@@ -233,11 +234,13 @@ def scan_catalogs(client, config, *, full_history=False, scheduled_morning=False
     return catalogs, summaries
 
 
-def build_plan(entries, catalogs, excluded_ids=(), excluded_uris=()):
+def build_plan(entries, catalogs, excluded_ids=(), excluded_uris=(), retired=None):
     current = counts(entries)
     catalog = {uri: episode for episodes in catalogs.values() for uri, episode in episodes.items()}
     desired = {uri for uri, e in catalog.items()
                if e["resume_point"]["fully_played"] is False and e.get("is_playable") is not False}
+    if retired is not None:
+        desired = {uri for uri in desired if not retired.suppressed(uri)}
     finished = {uri for uri, e in catalog.items() if e["resume_point"]["fully_played"] is True}
     excluded = set(excluded_uris)
     for entry in entries:
@@ -276,7 +279,18 @@ def reconcile(client, config, *, dry_run=False, verify_only=False, sort_playlist
     for show_id in excluded_ids:
         excluded_uris.update(e["uri"] for e in client.pages(f"/shows/{show_id}/episodes")
                              if isinstance(e, dict) and e.get("uri"))
-    plan = build_plan(before, catalogs, excluded_ids, excluded_uris)
+    retention = Retention.from_env(config["playlist_id"])
+    capacity_removed = 0
+    capacity_status = "not_due"
+    capacity_attempted = retention.due(before)
+    if capacity_attempted:
+        # Validate existing reconciliation rules before any capacity-specific writes.
+        build_plan(before, catalogs, excluded_ids, excluded_uris, retired=retention)
+        before, _, capacity_removed, capacity_status = retention.cleanup(
+            client, before, catalogs, preview=dry_run or verify_only)
+    plan = build_plan(before, catalogs, excluded_ids, excluded_uris, retired=retention)
+    deferred = 0 if verify_only else limit_additions(
+        plan, before, retention, catalogs, already_cleaned=capacity_attempted)
     for row, episodes in zip(summary, catalogs.values()):
         row["required"] = row["unplayed"] + row["in_progress"]
         row["already_present"] = sum(uri in plan["desired"] and plan["baseline"][uri] > 0 for uri in episodes)
@@ -345,6 +359,17 @@ def reconcile(client, config, *, dry_run=False, verify_only=False, sort_playlist
             after = list(client.pages(path, additional_types="track,episode"))
     else:
         after = before
+    # Only start a crossing cleanup after ordinary membership writes have been verified.
+    if (not capacity_attempted and not dry_run and not verify_only
+            and retention.due(after) and not any(audit(plan, after).values())):
+        after, capacity_snapshot, capacity_removed, capacity_status = retention.cleanup(client, after, catalogs)
+        plan["desired"] = {uri for uri in plan["desired"] if not retention.suppressed(uri)}
+        result["required"] = len(plan["desired"])
+        if capacity_snapshot is not None:
+            audit_snapshot = capacity_snapshot
+    result["capacity"] = capacity_info(episode_count(after))
+    result["capacity"].update({"removed_this_run": capacity_removed, "status": capacity_status,
+                               "deferred_additions": deferred})
     result["audit"] = audit(plan, after)
     result["audit_read_attempts"] = audit_read_attempts
     result["playlist_items"] = len(after)
@@ -404,6 +429,11 @@ def emit_report(result):
         lines.append(f'| {row["show"]} | {row["scan_scope"]} | {row["catalog"]} | {row["unplayed"]} | {row["in_progress"]} | {row["finished"]} | {row["unavailable_unfinished"]} | {row["unavailable_placeholders"]} | {row["present_once"]} |')
     lines += ["", f'Added/planned: {result["add"]}; removed/planned copies: {result["remove_copies"]}.',
               "Audit: " + ", ".join(f"{key}={value}" for key, value in result["audit"].items()), ""]
+    if "capacity" in result:
+        c = result["capacity"]
+        lines += [capacity_line(c["episodes"]),
+                  f'Capacity cleanup: {c["status"]}; removed {c["removed_this_run"]:,} oldest episodes this run; '
+                  f'{c["deferred_additions"]:,} additions deferred.', ""]
     if "ordered" in result:
         lines += ["Order: " + ("VERIFIED: newest episode first across all podcasts." if result["ordered"]
                              else "IN PROGRESS: bounded sorting completed safely; more scheduled syncs are needed."), ""]
@@ -454,3 +484,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

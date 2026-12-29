@@ -93,3 +93,8 @@ by this mechanism; any later invocation checks before starting Spotify access.
 Keep the three repositories public for these unauthenticated metadata reads;
 if their visibility changes, the guard will safely defer until access is restored.
 Push-triggered preflight runs remain offline and do not publish cooldown markers.
+
+
+## Automatic playlist capacity cleanup
+
+The existing scheduled sync (never the read-only check) retires the oldest 1,000 distinct podcast episodes by release date at 9,000 episodes, preserving all other items in the capacity action. The normal played-episode cleanup and newest-first sync continue separately. If metadata is missing, duplicated or ambiguous, the capacity action defers rather than guessing. Additions are capped at the threshold; a fixed pending batch is saved in the existing workflow cache before deleting and independently verified. Retired episode hashes prevent ordinary catalog scans from re-adding them while the cache is retained. GitHub caches can expire or be deleted; preserve this state and do not manually delete the cache. The report shows usage and free space against the 8,000 target and remaining headroom until 9,000. No credentials or raw episode IDs are logged or committed.
