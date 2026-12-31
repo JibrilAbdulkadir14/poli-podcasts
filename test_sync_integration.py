@@ -186,6 +186,41 @@ class IntegratedTests(unittest.TestCase):
         self.assertEqual(result["audit_read_attempts"], 1)
         self.assertEqual(fake.playlist_reads, 2)  # Baseline read + single audit read (0 moves needed).
 
+    def test_prolonged_post_write_metadata_cache_lag_settles_without_re_reading_pages(self):
+        config = {"name": "Test", "playlist_id": "test", "shows": {"a": "Alpha"}}
+        catalogs = {"a": [episode("old", "2020-01-01"), episode("new", "2026-02-01")]}
+
+        class ProlongedStaleMetadataClient(FakeSpotify):
+            def __init__(self):
+                super().__init__([entry("old")], catalogs)
+                self.playlist_reads = 0
+                self.stale_polls_remaining = 0
+
+            def pages(self, path, **kwargs):
+                if path == "/playlists/test/items":
+                    self.playlist_reads += 1
+                return super().pages(path, **kwargs)
+
+            def request(self, method, path, *, body=None, params=None):
+                if method == "POST":
+                    self.entries[:0] = [{"item": {"uri": u}} for u in body["uris"]]
+                    self.snapshot += 1
+                    self.stale_polls_remaining = 4
+                    return {"snapshot_id": str(self.snapshot)}
+                if method == "GET" and path == "/playlists/test" and self.stale_polls_remaining > 0:
+                    self.stale_polls_remaining -= 1
+                    return {"snapshot_id": str(self.snapshot - 1)}
+                return super().request(method, path, body=body, params=params)
+
+        fake = ProlongedStaleMetadataClient()
+        with patch.object(sync.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
+            result = sync.reconcile(fake, config, sort_playlist=True)
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["ordered"])
+        self.assertEqual(result["audit_read_attempts"], 1)
+        self.assertEqual(fake.playlist_reads, 2)
+        self.assertEqual(sleep.call_count, 4)
+
     def test_change_after_membership_audit_stops_before_sorting(self):
         class ChangedAfterAudit(FakeSpotify):
             snapshot_reads = 0
